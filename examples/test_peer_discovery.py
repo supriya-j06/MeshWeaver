@@ -11,85 +11,96 @@ from meshweaver.discovery import (
 
 async def main():
 
-    # Create three independent nodes.
-    peer_a = Peer("127.0.0.1", 8888)
-    peer_b = Peer("127.0.0.1", 8889)
-    peer_c = Peer("127.0.0.1", 8890)
+    NODE_COUNT = 10
+    BASE_PORT = 8888
 
-    # Create individual routing tables.
-    table_a = RoutingTable(peer_a.node_id)
-    table_b = RoutingTable(peer_b.node_id)
-    table_c = RoutingTable(peer_c.node_id)
+    # Create ten independent peers.
+    peers = [
+        Peer("127.0.0.1", BASE_PORT + i)
+        for i in range(NODE_COUNT)
+    ]
+
+    # Create an individual routing table for each peer.
+    routing_tables = {
+        peer.node_id: RoutingTable(peer.node_id)
+        for peer in peers
+    }
 
     servers = []
 
     try:
-        print("Starting three MeshWeaver nodes...")
+        print(f"Starting {NODE_COUNT} MeshWeaver nodes...")
 
-        servers.append(
-            await start_discovery_server(peer_a, table_a)
-        )
+        # Start all ten discovery servers.
+        for peer in peers:
+            table = routing_tables[peer.node_id]
 
-        servers.append(
-            await start_discovery_server(peer_b, table_b)
-        )
+            server = await start_discovery_server(
+                peer,
+                table
+            )
 
-        servers.append(
-            await start_discovery_server(peer_c, table_c)
-        )
+            servers.append(server)
 
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(1)
 
-        print("\nPeer B joining through Peer A...")
+        print("\nAll nodes started successfully.")
 
-        await iterative_discovery(
-            peer_b,
-            peer_a.host,
-            peer_a.port,
-            table_b
-        )
+        # Each node joins through the first node.
+        bootstrap_peer = peers[0]
 
-        print("\nPeer C joining through Peer A...")
+        for peer in peers[1:]:
+            print(
+                f"\nNode {peer.port} joining through "
+                f"bootstrap node {bootstrap_peer.port}..."
+            )
 
-        await iterative_discovery(
-            peer_c,
-            peer_a.host,
-            peer_a.port,
-            table_c
-        )
+            table = routing_tables[peer.node_id]
 
-        print("\n--- FINAL NETWORK RESULTS ---")
+            await iterative_discovery(
+                peer,
+                bootstrap_peer.host,
+                bootstrap_peer.port,
+                table
+            )
 
-        print("Peer A knows:", table_a.get_peer_count())
-        print("Peer B knows:", table_b.get_peer_count())
-        print("Peer C knows:", table_c.get_peer_count())
+        # Allow the network to finish exchanging information.
+        await asyncio.sleep(1)
 
-        for name, table in [
-            ("Peer A", table_a),
-            ("Peer B", table_b),
-            ("Peer C", table_c)
-        ]:
-            print(f"\n{name} routing table:")
+        print("\n========== FINAL NETWORK RESULTS ==========")
 
-            for peer in table.get_closest_peers(
-                table.local_node_id.to_bytes(20, "big").hex(),
-                count=20
-            ):
-                print(f"  {peer.host}:{peer.port} - {peer.node_id}")
+        all_successful = True
 
-        if (
-            table_a.get_peer_count() >= 2
-            and table_b.get_peer_count() >= 1
-            and table_c.get_peer_count() >= 1
-        ):
-            print("\nSUCCESS: Multiple peer discovery verified!")
+        for peer in peers:
+            table = routing_tables[peer.node_id]
+            discovered_count = table.get_peer_count()
 
+            print(
+                f"Node {peer.port}: "
+                f"{discovered_count}/{NODE_COUNT - 1} peers discovered"
+            )
+
+            if discovered_count != NODE_COUNT - 1:
+                all_successful = False
+
+        if all_successful:
+            print(
+                "\nSUCCESS: All 10 nodes discovered "
+                "the other 9 peers!"
+            )
         else:
-            print("\nDiscovery test incomplete.")
+            print(
+                "\nINCOMPLETE: Some nodes have not "
+                "discovered all peers."
+            )
 
     finally:
+        print("\nShutting down discovery servers...")
+
         for server in servers:
             server.close()
+
+        await asyncio.sleep(0.1)
 
 
 if __name__ == "__main__":
